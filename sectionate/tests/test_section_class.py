@@ -57,3 +57,17 @@ def test_closed_gridded_parent_section():
         modequal(sec_gridded.lons_c, np.array([0.,  60., 120., 120., 120.,  60., 0., 0., 0.])),
         modequal(sec_gridded.lats_c, np.array([-80., -80., -80., -40.,   0.,   0.,   0., -40., -80.]))
     ])
+
+def test_gridded_section_takes_its_curve_from_the_section():
+    """A GriddedSection follows the curve of its Section, so passing a curve (or tracing options together with
+    ready-made indices) to GriddedSection raises instead of being silently ignored."""
+    import pytest
+    from sectionate.section import Section, GriddedSection
+
+    section = Section("s", ([0., 120.], [40., 40.]), curve="latitude circle")
+    with pytest.raises(ValueError, match="pass `curve` to Section"):
+        GriddedSection(section, grid, curve="great circle", topology="latlon")
+    gridded = GriddedSection(section, grid, topology="latlon")
+    assert np.all(gridded.lats_c == 40.)
+    with pytest.raises(ValueError, match="does not trace the section"):
+        GriddedSection(section, grid, i_c=gridded.i_c, j_c=gridded.j_c, topology="latlon")
