@@ -102,3 +102,27 @@ def test_infer_grid_path_from_geo():
     assert lonsec[0] == 0.0
     assert lonsec[-1] == 179.0
     assert all(latsec == -60)
+
+def test_latitude_circle_needs_equal_latitudes():
+    import pytest
+    from sectionate.section import Section, infer_grid_path_from_geo
+
+    with pytest.raises(ValueError, match="same latitude"):
+        Section("s", ([0., 50.], [20., 30.]), curve="latitude circle")
+    with pytest.raises(ValueError, match="latitude and great circle"):
+        infer_grid_path_from_geo(0, 20, 50, 30, lon, lat, curve="latitude circle")
+
+
+def test_latitude_and_great_circle():
+    """Each segment follows a latitude circle if its ends are at the same latitude, a great circle otherwise."""
+    from sectionate.section import create_section_composite, infer_grid_path_from_geo
+
+    lons, lats = [0., 100., 100.], [40., 40., 10.]
+    i_c, j_c, lons_c, lats_c = create_section_composite(
+        lon, lat, lons, lats, symmetric=False, curve="latitude and great circle"
+    )
+    zonal = infer_grid_path_from_geo(0, 40, 100, 40, lon, lat, curve="latitude circle")
+    meridional = infer_grid_path_from_geo(100, 40, 100, 10, lon, lat, curve="great circle")
+    np.testing.assert_array_equal(lats_c[:len(zonal[3])], zonal[3])
+    assert np.all(lats_c[:len(zonal[3])] == 40.)          # stays on 40N, unlike the great circle
+    np.testing.assert_array_equal(lons_c[-len(meridional[2]):], meridional[2])

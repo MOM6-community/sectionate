@@ -472,6 +472,12 @@ def infer_grid_path_from_geo(lonstart, latstart, lonend, latend, gridlon, gridla
             curve = "latitude circle"
         else:
             curve = "great circle"
+    elif curve == "latitude circle" and latstart != latend:
+        raise ValueError(
+            f"curve='latitude circle' needs both ends of each segment at the same latitude; got {latstart} "
+            f"and {latend}. Use curve='latitude and great circle' to follow great circles between waypoints "
+            "at different latitudes."
+        )
 
     istart, jstart = find_closest_grid_point(
         lonstart,
