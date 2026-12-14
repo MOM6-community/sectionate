@@ -53,13 +53,11 @@ class Section():
 
         parent [Section (default: None)] -- TO DO
 
-        curve [str] -- type of curve between coordinate endpoints.
-            If "great circle", the section is a geodesic.
-            If "latitude circle", the section is at constant latitude.
-            If "latitude and great circle", the section is a latitude circle
-                between pairs of coordinates with the same latitude, and otherwise
-                is a great circle.
-            Default: "great circle"
+        curve [str (default: "great circle")] -- the curve followed between consecutive coordinates.
+            - "great circle": the shortest path on the sphere.
+            - "latitude circle": a line of constant latitude, so all coordinates must share one latitude.
+            - "latitude and great circle": a latitude circle between consecutive coordinates with the
+              same latitude, and a great circle between the others.
 
         Returns
         -------
@@ -236,7 +234,13 @@ def join_sections(name, *sections, **kwargs):
     align = kwargs["align"] if "align" in kwargs else True
     extend = kwargs["extend"] if "extend" in kwargs else False
     
-    section = Section(name, sections[0].coords)
+    curves = {s.curve for s in sections}
+    if len(curves) > 1:
+        raise ValueError(
+            f"Cannot join sections that follow different curves: {sorted(curves)}. "
+            "Give them all the same `curve`, e.g. 'latitude and great circle'."
+        )
+    section = Section(name, sections[0].coords, curve=curves.pop())
     if len(sections) > 1:
         for i, s in enumerate(sections[1:], start=1):
             if not(align):
@@ -578,6 +582,8 @@ def infer_grid_path(i1, j1, i2, j2, gridlon, gridlat, boundary={"X":"periodic", 
         The curve followed from (i1, j1) to (i2, j2): "great circle" (the default) or "latitude circle".
         "latitude and great circle" is resolved into one of the two by `infer_grid_path_from_geo`, which
         knows the exact latitudes of the section's points; here they come from `gridlat`.
+        A "latitude circle" between points on different rows (different latitudes) follows their mean
+        latitude and then steps to the end point's row, so the path still ends at (i2, j2).
 
     RETURNS:
     -------
@@ -621,9 +627,9 @@ def infer_grid_path(i1, j1, i2, j2, gridlon, gridlat, boundary={"X":"periodic", 
     i = i1
     j = j1
 
-    # confirm i is within the bounds of the grid
-    if i < 0 or i > nx-1: 
-        raise ValueError(f"Expected 0 <= i < nx = {nx}; found i = {i}")
+    # confirm the start point is within the bounds of the grid
+    if not (0 <= i < nx and 0 <= j < ny):
+        raise ValueError(f"Expected 0 <= i < nx = {nx} and 0 <= j < ny = {ny}; found (i, j) = ({i}, {j})")
 
     i_c_seg = [i]  # add first point to list of points
     j_c_seg = [j]  # add first point to list of points
@@ -632,13 +638,17 @@ def infer_grid_path(i1, j1, i2, j2, gridlon, gridlat, boundary={"X":"periodic", 
     # those, to the one that deviates least from the requested curve between (lon1, lat1) and (lon2, lat2).
     # Closeness to the end point is the great-circle distance for both curves: along a latitude circle,
     # it too shrinks with every step towards the end point, and it is zero only at the end point itself.
-    dist_to_end = distance_on_unit_sphere
+    # The deviation from the curve is only compared between neighbours, so its units can differ per curve:
+    # an angle in radians for a great circle, a latitude difference in degrees for a latitude circle.
     if curve == "great circle":
-        dist_to_curve = spherical_angle
+        deviation_from_curve = spherical_angle
     elif curve == "latitude circle":
-        dist_to_curve = _latitude_abs_difference
+        deviation_from_curve = _latitude_abs_difference
     else:
-        raise ValueError(f"Curve must be 'great circle' or 'latitude circle'. Got {curve!r}.")
+        raise ValueError(
+            f"infer_grid_path takes curve='great circle' or 'latitude circle'; got {curve!r}. "
+            "For 'latitude and great circle', use infer_grid_path_from_geo, which picks one per segment."
+        )
 
     # iterate through the grid path steps until we reach end of section
     ct = 0 # grid path step counter
@@ -662,7 +672,7 @@ def infer_grid_path(i1, j1, i2, j2, gridlon, gridlat, boundary={"X":"periodic", 
         if ct > (nx+ny+1):
             raise RuntimeError(f"Should have reached the endpoint by now.")
 
-        d_to_end_current = dist_to_end(
+        d_to_end_current = distance_on_unit_sphere(
                 gridlon[j,i],
                 gridlat[j,i],
                 lon2,
@@ -697,7 +707,7 @@ def infer_grid_path(i1, j1, i2, j2, gridlon, gridlat, boundary={"X":"periodic", 
         min_d_to_curve = np.inf
         d_list = []
         for (_j, _i) in neighbors:
-            d = dist_to_end(
+            d = distance_on_unit_sphere(
                 gridlon[_j,_i],
                 gridlat[_j,_i],
                 lon2,
@@ -713,12 +723,12 @@ def infer_grid_path(i1, j1, i2, j2, gridlon, gridlat, boundary={"X":"periodic", 
                     # Instead of simply moving to the point that gets us closest to the target,
                     # a more robust approach is to pick, among the points that do get us closer,
                     # the one that most closely follows the desired curve between the start and
-                    # end points of the section. We measure the closeness to the desired curve 
-                    # by considering the curve in both directions, so that the shortest path is
-                    # unique and insensitive to which direction the section is traveled.
+                    # end points of the section. For a great circle, the deviation is measured
+                    # in both directions, so that the path is unique and does not depend on which
+                    # way the section is traveled (for a latitude circle, both terms are equal).
                     d_to_curve = (
-                          dist_to_curve(lon1, lat1, lon2, lat2, gridlon[_j,_i], gridlat[_j,_i])
-                        + dist_to_curve(lon2, lat2, lon1, lat1, gridlon[_j,_i], gridlat[_j,_i])
+                          deviation_from_curve(lon1, lat1, lon2, lat2, gridlon[_j,_i], gridlat[_j,_i])
+                        + deviation_from_curve(lon2, lat2, lon1, lat1, gridlon[_j,_i], gridlat[_j,_i])
                         )
                     if d_to_curve < min_d_to_curve:
                         j_next, i_next = _j, _i
@@ -773,7 +783,8 @@ def fold_partner_offset(gridlon, gridlat, topology="MOM-tripolar"):
     The offset depends on where the vorticity points sit relative to the fold, so it is read from the
     coordinates rather than assumed. With poles on vorticity points 0 and nx/2 (MOM6), `s = 0` for a
     symmetric grid (as passed here, without its repeated periodic column) and `s = -2` for a non-symmetric
-    grid (MOM6 non-symmetric, MOM5). A non-symmetric NEMO grid with poles on tracer points has `s = -1`.
+    grid (MOM6 non-symmetric, MOM5). With poles on tracer points (NEMO), `s = -1` for a non-symmetric grid
+    and `s = 1` for a symmetric one.
 
     PARAMETERS:
     -----------
@@ -933,7 +944,11 @@ def spherical_angle(lonA, latA, lonB, latB, lonC, latC):
     return np.arccos(np.clip((np.cos(a) - np.cos(b)*np.cos(c))/(np.sin(b)*np.sin(c)), -1., 1.))
 
 def _latitude_abs_difference(lonA, latA, lonB, latB, lonC, latC):
-    # Calculate the absolute value of the difference between 0.5*(latA + latB) and latC
+    """
+    How far point C is, in degrees of latitude, from the latitude circle between points A and B:
+    |latC - (latA + latB)/2|. The longitudes are unused; they are arguments so that this function can be
+    swapped for `spherical_angle`, which has the same signature.
+    """
     return abs(0.5 * (latA + latB) - latC)
 
 def align_coords(coords1, coords2, extend=False):

@@ -104,6 +104,7 @@ def test_infer_grid_path_from_geo():
     assert all(latsec == -60)
 
 def test_latitude_circle_needs_equal_latitudes():
+    """A latitude circle between two different latitudes is ambiguous, so it raises and names the alternative."""
     import pytest
     from sectionate.section import Section, infer_grid_path_from_geo
 
@@ -128,9 +129,9 @@ def test_latitude_and_great_circle():
     np.testing.assert_array_equal(lons_c[-len(meridional[2]):], meridional[2])
 
 
-def test_latitude_circle_ends_at_its_end_point():
-    """A latitude-circle path ends at the end point it was given, even when that point is on another row:
-    reaching the right longitude on the wrong row is not arriving."""
+def test_latitude_circle_between_rows_ends_at_its_end_point():
+    """Between points on different rows, a latitude-circle path follows their mean latitude but still ends at
+    the end point it was given: reaching the right longitude on the wrong row is not arriving."""
     from sectionate.section import infer_grid_path
 
     isec, jsec, lonsec, latsec = infer_grid_path(0, 90, 50, 100, lon, lat, curve="latitude circle")
@@ -139,6 +140,7 @@ def test_latitude_circle_ends_at_its_end_point():
 
 
 def test_unknown_curve_raises():
+    """A misspelt curve raises, listing the valid curves, instead of falling back to a great circle."""
     import pytest
     from sectionate.section import Section, infer_grid_path_from_geo
 
@@ -148,9 +150,24 @@ def test_unknown_curve_raises():
         infer_grid_path_from_geo(0, 20, 50, 20, lon, lat, curve="latitude-circle")
 
 
-def test_unknown_topology_raises():
+def test_unknown_topology_raises_on_latlon_grid():
+    """A misspelt topology raises, listing the valid topologies, instead of being treated as "latlon"."""
     import pytest
     from sectionate.section import infer_grid_path_from_geo
 
     with pytest.raises(ValueError, match="topology must be one of"):
         infer_grid_path_from_geo(10, 10, 10, 10, lon, lat, topology="tripolar-tpivot")
+
+
+def test_join_sections_keeps_the_curve():
+    """Joining sections keeps the curve they share, and sections that follow different curves cannot be joined."""
+    import pytest
+    from sectionate.section import Section, join_sections
+
+    north = Section("north", ([0., 50.], [40., 40.]), curve="latitude circle")
+    east = Section("east", ([50., 100.], [40., 40.]), curve="latitude circle")
+    assert join_sections("both", north, east).curve == "latitude circle"
+
+    other = Section("other", ([100., 120.], [40., 10.]), curve="great circle")
+    with pytest.raises(ValueError, match="different curves"):
+        join_sections("mixed", north, other)

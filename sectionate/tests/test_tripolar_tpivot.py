@@ -151,8 +151,10 @@ def cells_used_by_extract_tracer(grid, i_c, j_c, topology):
     """
     Flat indices (a, b) of the two tracer cells that `extract_tracer` averages at each velocity point.
 
-    Extracting the cell number n and its square n**2 gives (a + b)/2 and (a**2 + b**2)/2, from which a and b
-    are the roots of t**2 - (a + b) t + ab.
+    `extract_tracer` only returns the average of the two cells, not which cells they were. To recover them,
+    number the cells n = 1, 2, 3, ... and extract both n and n**2. That gives mean = (a + b)/2 and
+    mean_sq = (a**2 + b**2)/2, so the product is ab = ((2*mean)**2 - 2*mean_sq)/2, and a and b are the two
+    roots mean -/+ sqrt(mean**2 - ab) of t**2 - (a + b) t + ab. Subtracting 1 turns n into a flat index.
     """
     shape = grid._ds.geolat.shape
     n = np.arange(1, np.prod(shape) + 1, dtype=float).reshape(shape)
@@ -232,7 +234,7 @@ def test_closed_latitude_circle_sections_carry_no_transport(make_grid, topology)
         assert abs(float(conv["conv_mass_transport"].sum())) < 1.e-10
 
 
-def test_unknown_topology_raises():
+def test_unknown_topology_raises_on_tripolar_grid():
     """A misspelt topology raises rather than being treated as a grid without a fold."""
     grid = tpivot_grid(False)
     lons, lats = [LON0 + 40., LON0 + 220.], [70., 70.]
