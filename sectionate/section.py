@@ -3,6 +3,15 @@ import xarray as xr
 
 from .gridutils import get_geo_corners, check_symmetric
 
+# The tripolar topologies, each mapped to the number of rows between the top row of vorticity points and
+# the row it folds onto:
+# - 0 when the fold runs along the top row of vorticity points, which then folds onto itself. This is the
+#   case when the poles sit on vorticity points (an "F pivot"), as in MOM5, MOM6 and NEMO's eORCA1.
+# - 1 when the fold runs along the top row of tracer points instead (a "T pivot", as in NEMO's ORCA2 and
+#   eORCA025). The top row of vorticity points then lies beyond the fold and repeats the row below it.
+# "MOM-tripolar" and "tripolar-Fpivot" are two names for the same topology.
+TRIPOLAR_FOLD_ROWS = {"MOM-tripolar": 0, "tripolar-Fpivot": 0, "tripolar-Tpivot": 1}
+
 class Section():
     """A named hydrographic section"""
     def __init__(self, name, coords, children = {}, parent = None, curve = "great circle"):
@@ -244,7 +253,7 @@ def grid_section(grid, lons, lats, topology="latlon", curve="great circle"):
     topology: str
         Default: "latlon". The current options are 
         - "cartesian" or "latlon": a logically rectangular grid, 
-        - "MOM-tripolar": the MOM tripolar grid,
+        - "MOM-tripolar": the MOM5/MOM6 tripolar grid (the same topology as "tripolar-Fpivot"),
         - "tripolar-Tpivot": the NEMO ORCA tripolar grid pivoting on T points,
         - "tripolar-Fpivot": the NEMO ORCA tripolar grid pivoting on F points
     curve: str
@@ -302,7 +311,7 @@ def create_section_composite(
     topology: str
         Default: "latlon". The current options are 
         - "cartesian" or "latlon": a logically rectangular grid, 
-        - "MOM-tripolar": the MOM tripolar grid,
+        - "MOM-tripolar": the MOM5/MOM6 tripolar grid (the same topology as "tripolar-Fpivot"),
         - "tripolar-Tpivot": the NEMO ORCA tripolar grid pivoting on T points,
         - "tripolar-Fpivot": the NEMO ORCA tripolar grid pivoting on F points
     curve: str
@@ -379,7 +388,7 @@ def create_section(gridlon, gridlat, lonstart, latstart, lonend, latend, symmetr
     topology: str
         Default: "latlon". The current options are 
         - "cartesian" or "latlon": a logically rectangular grid, 
-        - "MOM-tripolar": the MOM tripolar grid,
+        - "MOM-tripolar": the MOM5/MOM6 tripolar grid (the same topology as "tripolar-Fpivot"),
         - "tripolar-Tpivot": the NEMO ORCA tripolar grid pivoting on T points,
         - "tripolar-Fpivot": the NEMO ORCA tripolar grid pivoting on F points
     curve: str
@@ -442,7 +451,7 @@ def infer_grid_path_from_geo(lonstart, latstart, lonend, latend, gridlon, gridla
     topology: str
         Default: "latlon". The current options are 
         - "cartesian" or "latlon": a logically rectangular grid, 
-        - "MOM-tripolar": the MOM tripolar grid,
+        - "MOM-tripolar": the MOM5/MOM6 tripolar grid (the same topology as "tripolar-Fpivot"),
         - "tripolar-Tpivot": the NEMO ORCA tripolar grid pivoting on T points,
         - "tripolar-Fpivot": the NEMO ORCA tripolar grid pivoting on F points
     curve: str
@@ -517,10 +526,10 @@ def infer_grid_path(i1, j1, i2, j2, gridlon, gridlat, boundary={"X":"periodic", 
     topology: str
         Default: "latlon". The current options are 
         - "cartesian" or "latlon": a logically rectangular grid, 
-        - "MOM-tripolar": the MOM tripolar grid,
+        - "MOM-tripolar": the MOM5/MOM6 tripolar grid (the same topology as "tripolar-Fpivot"),
         - "tripolar-Tpivot": the NEMO ORCA tripolar grid pivoting on T points,
         - "tripolar-Fpivot": the NEMO ORCA tripolar grid pivoting on F points
-        For "MOM-tripolar", the top row of (gridlon, gridlat) is the tripolar fold; which point on the other side
+        For the tripolar options, the top row of (gridlon, gridlat) is at or next to the tripolar fold; which point on the other side
         of the fold each top-row point coincides with is read from the coordinates (see `fold_partner_offset`).
     curve: str
         The type of curve to follow between pairs of coords. 
@@ -545,12 +554,22 @@ def infer_grid_path(i1, j1, i2, j2, gridlon, gridlat, boundary={"X":"periodic", 
     if isinstance(gridlat, xr.core.dataarray.DataArray):
         gridlat = gridlat.values
 
-    fold = (topology == "MOM-tripolar")
+    fold = topology in TRIPOLAR_FOLD_ROWS
     if fold:
-        # top-row point (ny-1, i) is the same point as (ny-1, (s - i) % nx), its twin across the fold
-        s = fold_partner_offset(gridlon, gridlat)
+        # top-row point (ny-1, i) is the same point as (ny-1-r, (s - i) % nx), its twin across the fold
+        r = TRIPOLAR_FOLD_ROWS[topology]
+        s = fold_partner_offset(gridlon, gridlat, topology=topology)
         def twin(i):
-            return (s - i) % nx
+            """Index (j, i) of the twin of top-row point (ny-1, i)."""
+            return (ny-1-r, (s - i) % nx)
+
+        def same_point(j_a, i_a, j_b, i_b):
+            """Whether (j_a, i_a) and (j_b, i_b) are the same point: the same index, or twins across the fold."""
+            return (
+                ((j_a, i_a % nx) == (j_b, i_b % nx))
+                or (j_a == ny-1 and twin(i_a) == (j_b, i_b % nx))
+                or (j_b == ny-1 and twin(i_b) == (j_a, i_a % nx))
+            )
 
     # target coordinates
     lon1, lat1 = gridlon[j1, i1], gridlat[j1, i1]
@@ -593,7 +612,7 @@ def infer_grid_path(i1, j1, i2, j2, gridlon, gridlat, boundary={"X":"periodic", 
                 
         # On the fold, the end point may have been reached from the other side of the fold, i.e. at its twin.
         # Finish on the end point's own index so that consecutive segments join up.
-        if fold and (j == ny-1) and (j2 == ny-1) and (twin(i) == i2):
+        if fold and same_point(j, i, j2, i2):
             i_c_seg.append(i2)
             j_c_seg.append(j2)
             break
@@ -620,27 +639,20 @@ def infer_grid_path(i1, j1, i2, j2, gridlon, gridlat, boundary={"X":"periodic", 
             left = (j, np.clip(i-1, 0, nx-1))
         down = (np.clip(j-1, 0, ny-1), i)
         
-        if topology=="MOM-tripolar":
+        if fold:
             if j!=ny-1:
                 up = (j+1, i)
             else:
-                # across the fold: one row down from this point's twin on the other side
-                up = (j-1, twin(i))
-                
-        elif topology=="tripolar-Fpivot":
-            if j!=ny-1:
-                up = (j+1, i)
-            else:
-                up = (j-1, (nx-2-i) % nx)
-        elif topology=="tripolar-Tpivot":
-            if j!=ny-1:
-                up = (j+1, i)
-            else:
-                up = (j-2, nx-1-i)
+                # across the fold: one row further down from this point's twin on the other side
+                j_twin, i_twin = twin(i)
+                up = (j_twin-1, i_twin)
         elif topology=="cartesian" or topology=="latlon":
                 up = (np.clip(j+1, 0, ny-1), i)
         else:
-            raise ValueError(f"Only 'cartesian', 'latlon', and 'MOM-tripolar', 'tripolar-Tpivot', and 'tripolar-Fpivot' grid topologies are currently supported. Got {topology}")
+            raise ValueError(
+                "Only the 'cartesian', 'latlon', 'MOM-tripolar', 'tripolar-Fpivot' and 'tripolar-Tpivot' "
+                f"grid topologies are currently supported. Got {topology!r}."
+            )
         
         neighbors = [right, left, down, up]
 
@@ -692,10 +704,11 @@ def infer_grid_path(i1, j1, i2, j2, gridlon, gridlat, boundary={"X":"periodic", 
         
         # Crossing the fold: the next point is adjacent to this point's twin on the other side of the fold,
         # not to (j, i) itself. Record the twin first, so that every step of the path joins adjacent indices.
-        if fold and (j == ny-1) and ((j_next, i_next) == up) and (twin(i) != i):
-            i_c_seg.append(twin(i))
-            j_c_seg.append(j)
-            j_prev, i_prev = j, twin(i)
+        if fold and (j == ny-1) and ((j_next, i_next) == up) and (twin(i) != (j, i)):
+            j_twin, i_twin = twin(i)
+            i_c_seg.append(i_twin)
+            j_c_seg.append(j_twin)
+            j_prev, i_prev = j_twin, i_twin
 
         j = j_next
         i = i_next
@@ -713,15 +726,17 @@ def infer_grid_path(i1, j1, i2, j2, gridlon, gridlat, boundary={"X":"periodic", 
     return i_c_seg, j_c_seg, lons_c_seg, lats_c_seg
 
 
-def fold_partner_offset(gridlon, gridlat):
+def fold_partner_offset(gridlon, gridlat, topology="MOM-tripolar"):
     """
-    Find how the top row of a tripolar grid folds onto itself: the offset `s` such that the top-row point
-    (ny-1, i) is the same geographic point as (ny-1, (s - i) % nx).
+    Find how the top row of a tripolar grid folds: the offset `s` such that the top-row point (ny-1, i)
+    is the same geographic point as (ny-1-r, (s - i) % nx), where r = `TRIPOLAR_FOLD_ROWS[topology]` is
+    0 when the poles sit on vorticity points (the top row folds onto itself) and 1 when they sit on tracer
+    points (the top row repeats the row below it).
 
     The offset depends on where the vorticity points sit relative to the fold, so it is read from the
     coordinates rather than assumed. With poles on vorticity points 0 and nx/2 (MOM6), `s = 0` for a
     symmetric grid (as passed here, without its repeated periodic column) and `s = -2` for a non-symmetric
-    grid (MOM6 non-symmetric, MOM5).
+    grid (MOM6 non-symmetric, MOM5). A non-symmetric NEMO grid with poles on tracer points has `s = -1`.
 
     PARAMETERS:
     -----------
@@ -729,22 +744,30 @@ def fold_partner_offset(gridlon, gridlat):
         2d array of vorticity-point longitude, in degrees
     gridlat: np.ndarray
         2d array of vorticity-point latitude, in degrees
+    topology: str
+        One of the tripolar topologies: "MOM-tripolar" (the default), "tripolar-Fpivot" or "tripolar-Tpivot".
 
     RETURNS:
     --------
     s : int
     """
+    r = TRIPOLAR_FOLD_ROWS[topology]
     lon, lat = np.asarray(gridlon)[-1], np.asarray(gridlat)[-1]
+    lon_mirror, lat_mirror = np.asarray(gridlon)[-1-r], np.asarray(gridlat)[-1-r]
     nx = lon.size
     i = np.arange(nx)
     spacing = np.median(distance_on_unit_sphere(lon, lat, np.roll(lon, -1), np.roll(lat, -1)))
-    for s in (0, -2, -1):
+    offsets = (0, -2, -1, 1)
+    for s in offsets:
         twin = (s - i) % nx
-        if np.max(distance_on_unit_sphere(lon, lat, lon[twin], lat[twin])) < 1.e-3 * spacing:
+        if np.max(distance_on_unit_sphere(lon, lat, lon_mirror[twin], lat_mirror[twin])) < 1.e-3 * spacing:
             return s
+    folds_onto = "itself" if r == 0 else "the row below it"
     raise ValueError(
-        "topology='MOM-tripolar', but the top row of vorticity points does not fold onto itself "
-        "((ny-1, i) coincides with none of (ny-1, (s - i) % nx) for s in (0, -1, -2)). "
+        f"topology={topology!r}, but the top row of vorticity points does not fold onto {folds_onto} "
+        f"((ny-1, i) coincides with none of (ny-1-{r}, (s - i) % nx) for s in {offsets}). "
+        "A grid whose poles sit on tracer points (NEMO's ORCA2 and eORCA025) needs topology='tripolar-Tpivot'; "
+        "one whose poles sit on vorticity points (MOM5, MOM6, eORCA1) needs 'MOM-tripolar' or 'tripolar-Fpivot'. "
         "Grids without a tripolar fold should use topology='latlon' or topology='cartesian'. "
         "Note that regionate passes topology='MOM-tripolar' by default: if this error was reached "
         "through regionate, pass topology='latlon' (or 'cartesian') to GriddedRegion, which needs "
