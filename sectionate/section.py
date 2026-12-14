@@ -86,15 +86,11 @@ class Section():
             raise ValueError("coords must be a 2-tuple of lists/arrays or a list of 2-tuples")
 
         check_curve(curve)
-        if curve == "latitude circle" and not all(x == self.lats_c[0] for x in self.lats_c):
-            raise ValueError(
-                f"curve='latitude circle' needs all coords at the same latitude; got {sorted(set(self.lats_c))}. "
-                "Use curve='latitude and great circle' to follow great circles between points at different latitudes."
-            )
-            
+        self.curve = curve
+        self.check_latitudes()
+
         self.children = children.copy() # need this to be a copy or get a recursion error in __repr__...
         self.parent = parent
-        self.curve = curve
         self.save = {}
 
     def reverse(self):
@@ -106,6 +102,16 @@ class Section():
         """Update coordinates (including longitude and latitude arrrays)"""
         self.coords = coords
         self.lons_c, self.lats_c = lonlat_from_coords(self.coords)
+        if hasattr(self, "curve"):
+            self.check_latitudes()
+
+    def check_latitudes(self):
+        """Raise a ValueError if this is a latitude-circle section whose coords are not all at one latitude."""
+        if self.curve == "latitude circle" and not all(x == self.lats_c[0] for x in self.lats_c):
+            raise ValueError(
+                f"curve='latitude circle' needs all coords at the same latitude; got {sorted(set(self.lats_c))}. "
+                "Use curve='latitude and great circle' to follow great circles between points at different latitudes."
+            )
 
     def copy(self):
         """Create a deep copy of the Section instance"""
@@ -252,7 +258,8 @@ def join_sections(name, *sections, **kwargs):
     if len(curves) > 1:
         raise ValueError(
             f"Cannot join sections that follow different curves: {sorted(curves)}. "
-            "Give them all the same `curve`, e.g. 'latitude and great circle'."
+            "Give them all the same `curve` (note that 'latitude and great circle' turns great circles between "
+            "points at the same latitude into latitude circles)."
         )
     section = Section(name, sections[0].coords, curve=curves.pop())
     if len(sections) > 1:
@@ -302,7 +309,9 @@ def grid_section(grid, lons, lats, topology="latlon", curve="great circle"):
         - "great circle": the shortest path on the sphere.
         - "latitude circle": constant latitude. Both ends of every segment must have exactly the same latitude.
           Each segment goes the shorter way around in longitude, so it must span less than 180 degrees: add
-          waypoints to follow a longer arc or a whole latitude circle (e.g. every 120 degrees).
+          waypoints to follow a longer arc or a whole latitude circle (e.g. every 120 degrees). A segment
+          that would come out going the wrong way around raises an error; this can happen near a tripolar
+          fold for segments longer than about 90 degrees.
         - "latitude and great circle": a latitude circle between consecutive points with exactly the same
           latitude, and a great circle otherwise.
 
@@ -367,7 +376,9 @@ def create_section_composite(
         - "great circle": the shortest path on the sphere.
         - "latitude circle": constant latitude. Both ends of every segment must have exactly the same latitude.
           Each segment goes the shorter way around in longitude, so it must span less than 180 degrees: add
-          waypoints to follow a longer arc or a whole latitude circle (e.g. every 120 degrees).
+          waypoints to follow a longer arc or a whole latitude circle (e.g. every 120 degrees). A segment
+          that would come out going the wrong way around raises an error; this can happen near a tripolar
+          fold for segments longer than about 90 degrees.
         - "latitude and great circle": a latitude circle between consecutive points with exactly the same
           latitude, and a great circle otherwise.
 
@@ -449,7 +460,9 @@ def create_section(gridlon, gridlat, lonstart, latstart, lonend, latend, symmetr
         - "great circle": the shortest path on the sphere.
         - "latitude circle": constant latitude. Both ends of every segment must have exactly the same latitude.
           Each segment goes the shorter way around in longitude, so it must span less than 180 degrees: add
-          waypoints to follow a longer arc or a whole latitude circle (e.g. every 120 degrees).
+          waypoints to follow a longer arc or a whole latitude circle (e.g. every 120 degrees). A segment
+          that would come out going the wrong way around raises an error; this can happen near a tripolar
+          fold for segments longer than about 90 degrees.
         - "latitude and great circle": a latitude circle between consecutive points with exactly the same
           latitude, and a great circle otherwise.
     
@@ -517,7 +530,9 @@ def infer_grid_path_from_geo(lonstart, latstart, lonend, latend, gridlon, gridla
         - "great circle": the shortest path on the sphere.
         - "latitude circle": constant latitude. Both ends of every segment must have exactly the same latitude.
           Each segment goes the shorter way around in longitude, so it must span less than 180 degrees: add
-          waypoints to follow a longer arc or a whole latitude circle (e.g. every 120 degrees).
+          waypoints to follow a longer arc or a whole latitude circle (e.g. every 120 degrees). A segment
+          that would come out going the wrong way around raises an error; this can happen near a tripolar
+          fold for segments longer than about 90 degrees.
         - "latitude and great circle": a latitude circle between consecutive points with exactly the same
           latitude, and a great circle otherwise.
 
@@ -553,8 +568,6 @@ def infer_grid_path_from_geo(lonstart, latstart, lonend, latend, gridlon, gridla
         gridlon,
         gridlat
     )
-    if curve == "latitude circle":
-        check_latitude_circle_direction(lonstart, lonend, gridlon[jstart, istart], gridlon[jend, iend])
     i_c_seg, j_c_seg, lons_c_seg, lats_c_seg = infer_grid_path(
         istart,
         jstart,
@@ -566,6 +579,8 @@ def infer_grid_path_from_geo(lonstart, latstart, lonend, latend, gridlon, gridla
         topology=topology,
         curve=curve
     )
+    if curve == "latitude circle":
+        check_latitude_circle_direction(lonstart, lonend, lons_c_seg)
 
     return i_c_seg, j_c_seg, lons_c_seg, lats_c_seg
 
@@ -660,8 +675,10 @@ def infer_grid_path(i1, j1, i2, j2, gridlon, gridlat, boundary={"X":"periodic", 
 
     # Each step moves to a neighbouring point that is closer to the end point (lon2, lat2), and among
     # those, to the one that deviates least from the requested curve between (lon1, lat1) and (lon2, lat2).
-    # Closeness to the end point is the great-circle distance for both curves: along a latitude circle,
-    # it too shrinks with every step towards the end point, and it is zero only at the end point itself.
+    # Closeness to the end point is the great-circle distance for both curves. On a latitude-longitude grid
+    # it also shrinks with every step along a latitude circle, and it is zero only at the end point itself.
+    # In the curvilinear cap of a tripolar grid a long latitude-circle path can wind the wrong way around,
+    # which `infer_grid_path_from_geo` checks for (see `check_latitude_circle_direction`).
     # The deviation from the curve is only compared between neighbours, so its units can differ per curve:
     # an angle in radians for a great circle, a latitude difference in degrees for a latitude circle.
     if curve == "great circle":
@@ -972,30 +989,31 @@ def signed_longitude_difference(lon1, lon2):
     return (lon2 - lon1 + 180.) % 360. - 180.
 
 
-def check_latitude_circle_direction(lonstart, lonend, grid_lonstart, grid_lonend, tolerance=1.e-6):
+def check_latitude_circle_direction(lonstart, lonend, path_lons, tolerance=1.e-6):
     """
-    Raise a ValueError unless a latitude-circle segment has one clear direction around the globe.
+    Raise a ValueError unless a traced latitude-circle segment goes around the globe the way that was asked.
 
-    The path between two grid points goes the shorter way around in longitude. That is the direction the user
-    meant only if the segment spans clearly less than 180 degrees, both as given (`lonstart`, `lonend`) and
-    once its ends are snapped to the nearest grid points (`grid_lonstart`, `grid_lonend`): snapping can move
-    ends that are just under 180 degrees apart to exactly 180 degrees apart, or past it, which would reverse
-    the section.
+    A segment from `lonstart` to `lonend` is meant to go the shorter way around in longitude, so it must span
+    clearly less than 180 degrees. The traced path, with longitudes `path_lons`, must then wind the same way
+    and also by less than 180 degrees. It may not: snapping the ends to the nearest grid points can move them
+    180 degrees apart, and in the curvilinear northern cap of a tripolar grid, where grid rows are not
+    latitude circles, the path can come out the other way around for long segments.
     """
-    asked = signed_longitude_difference(lonstart, lonend)
-    snapped = signed_longitude_difference(grid_lonstart, grid_lonend)
     if lonstart == lonend:
         return
+    asked = signed_longitude_difference(lonstart, lonend)
+    path_lons = np.asarray(path_lons, dtype=float)
+    traced = np.sum(signed_longitude_difference(path_lons[:-1], path_lons[1:]))
     if (
         abs(asked) < tolerance
         or abs(asked) > 180. - tolerance
-        or abs(snapped) > 180. - tolerance
-        or (snapped != 0. and np.sign(snapped) != np.sign(asked))
+        or abs(traced) > 180. - tolerance
+        or (traced != 0. and np.sign(traced) != np.sign(asked))
     ):
         raise ValueError(
-            f"The latitude-circle segment from longitude {lonstart} to {lonend} has no clear direction: on the "
-            "grid it is (nearly) 180 degrees or a whole turn long, so it could go either way around, or nowhere. "
-            "Add a waypoint in between, e.g. every 120 degrees for a whole latitude circle."
+            f"The latitude-circle segment from longitude {lonstart} to {lonend} does not have one clear "
+            f"direction on this grid (asked: {asked:.1f} degrees east, traced: {traced:.1f}). "
+            "Add waypoints in between: segments of at most 90 degrees are safe, also near a tripolar fold."
         )
 
 

@@ -70,10 +70,10 @@ def extract_tracer(
 
     fold_offset = None
     if topology in TRIPOLAR_FOLD_ROWS:
-        # Top-row vorticity point i is the same point as (s - i) % nx across the fold. Vorticity points
+        # Top-row vorticity point (ny-1, i) is the same point as (ny-1-r, (s - i) % nx) across the fold. Vorticity points
         # i and i+1 (symmetric) or i-1 and i (non-symmetric) bound tracer cell i, so the cell across
         # the fold from top-row cell i is cell (s - 1 - i) % nx or (s + 1 - i) % nx, respectively.
-        # The cell just beyond the top row of cells is the same cell as one r rows below the top row,
+        # The cell just beyond the top row of cells is the same cell as the one r rows below the top row,
         # where r is 0 when the fold runs along vorticity points and 1 when it runs along tracer points.
         fold_rows = TRIPOLAR_FOLD_ROWS[topology]
         geo_corners = get_geo_corners(grid)

@@ -122,7 +122,7 @@ def test_latitude_circle_segment_must_be_unambiguous():
 
     for lonstart, lonend in [(0., 180.), (0., 360.), (0., 540.), (76.1, 256.1),   # 180 or 360 degrees apart
                              (75.8, 256.)]:                                         # 180 apart once on the grid
-        with pytest.raises(ValueError, match="no clear direction"):
+        with pytest.raises(ValueError, match="does not have one clear direction"):
             infer_grid_path_from_geo(lonstart, 40, lonend, 40, lon, lat, curve="latitude circle")
     lons_west = infer_grid_path_from_geo(0, 40, 270, 40, lon, lat, curve="latitude circle")[2]
     assert len(lons_west) == 91                  # 0, 359, ..., 270: the shorter way
@@ -185,3 +185,6 @@ def test_join_sections_keeps_the_curve():
     other = Section("other", ([100., 120.], [40., 10.]), curve="great circle")
     with pytest.raises(ValueError, match="different curves"):
         join_sections("mixed", north, other)
+    south = Section("south", ([50., 100.], [30., 30.]), curve="latitude circle")
+    with pytest.raises(ValueError, match="same latitude"):
+        join_sections("two latitudes", north, south)

@@ -228,7 +228,7 @@ def test_closed_latitude_circle_sections_carry_no_transport(make_grid, topology)
     for _ in range(40):
         lat = rng.uniform(61., 89.)
         lon0 = rng.uniform(0., 360.)
-        lons = [lon0, lon0 + rng.uniform(5., 170.), lon0]
+        lons = [lon0, lon0 + rng.uniform(5., 120.), lon0]
         i_c, j_c, _, _ = grid_section(grid, lons, [lat]*3, topology=topology, curve="latitude circle")
         assert (i_c[0], j_c[0]) == (i_c[-1], j_c[-1])
         conv = convergent_transport(grid, i_c, j_c, utr="u", vtr="v", layer=None)
@@ -247,3 +247,19 @@ def test_unknown_topology_raises_on_tripolar_grid():
         extract_tracer("tracer", grid, i_c, j_c, topology="tripolar-tpivot")
     with pytest.raises(ValueError, match="topology must be one of"):
         fold_partner_offset(grid._ds.geolon_c.values, grid._ds.geolat_c.values, topology="latlon")
+
+
+@pytest.mark.parametrize("make_grid, topology", [
+    (lambda: tripolar_grid(False), "MOM-tripolar"),
+])
+def test_long_latitude_circle_segment_in_the_cap_raises(make_grid, topology):
+    """In the curvilinear cap of a tripolar grid, a long latitude-circle segment can be traced the wrong way
+    around. That raises instead of returning the other side of the globe; shorter segments are traced fine."""
+    grid = make_grid()
+    with pytest.raises(ValueError, match="does not have one clear direction"):
+        grid_section(grid, [21.22, 174.49], [68.05, 68.05], topology=topology, curve="latitude circle")
+    _, _, lons_c, _ = grid_section(
+        grid, [21.22, 97.855, 174.49], [68.05, 68.05, 68.05], topology=topology, curve="latitude circle"
+    )
+    eastward = (np.asarray(lons_c[1:]) - np.asarray(lons_c[:-1]) + 180.) % 360. - 180.
+    assert 140. < eastward.sum() < 170.
