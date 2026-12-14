@@ -205,3 +205,24 @@ def test_wrong_pivot_raises():
         grid_section(tripolar_grid(False), lons, lats, topology="tripolar-Tpivot")
     with pytest.raises(ValueError, match="tripolar-Fpivot"):
         grid_section(tpivot_grid(False), lons, lats, topology="tripolar-Fpivot")
+
+
+@pytest.mark.parametrize("make_grid, topology", [
+    (lambda: tripolar_grid(True), "tripolar-Fpivot"),
+    (lambda: tripolar_grid(False), "tripolar-Fpivot"),
+    (lambda: tpivot_grid(True), "tripolar-Tpivot"),
+    (lambda: tpivot_grid(False), "tripolar-Tpivot"),
+], ids=["F symmetric", "F non-symmetric", "T symmetric", "T non-symmetric"])
+def test_closed_latitude_circle_sections_carry_no_transport(make_grid, topology):
+    """Closed sections made of latitude-circle segments in the bipolar cap, some crossing the fold, return
+    to their starting point and carry zero net transport."""
+    grid = make_grid()
+    rng = np.random.default_rng(3)
+    for _ in range(40):
+        lat = rng.uniform(61., 89.)
+        lon0 = rng.uniform(0., 360.)
+        lons = [lon0, lon0 + rng.uniform(5., 170.), lon0]
+        i_c, j_c, _, _ = grid_section(grid, lons, [lat]*3, topology=topology, curve="latitude circle")
+        assert (i_c[0], j_c[0]) == (i_c[-1], j_c[-1])
+        conv = convergent_transport(grid, i_c, j_c, utr="u", vtr="v", layer=None)
+        assert abs(float(conv["conv_mass_transport"].sum())) < 1.e-10

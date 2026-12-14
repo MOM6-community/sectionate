@@ -126,3 +126,13 @@ def test_latitude_and_great_circle():
     np.testing.assert_array_equal(lats_c[:len(zonal[3])], zonal[3])
     assert np.all(lats_c[:len(zonal[3])] == 40.)          # stays on 40N, unlike the great circle
     np.testing.assert_array_equal(lons_c[-len(meridional[2]):], meridional[2])
+
+
+def test_latitude_circle_ends_at_its_end_point():
+    """A latitude-circle path ends at the end point it was given, even when that point is on another row:
+    reaching the right longitude on the wrong row is not arriving."""
+    from sectionate.section import infer_grid_path
+
+    isec, jsec, lonsec, latsec = infer_grid_path(0, 90, 50, 100, lon, lat, curve="latitude circle")
+    assert (isec[-1], jsec[-1]) == (50, 100)
+    assert np.all((np.abs(np.diff(isec)) + np.abs(np.diff(jsec))) == 1)   # each step to a neighbour

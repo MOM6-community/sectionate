@@ -592,18 +592,17 @@ def infer_grid_path(i1, j1, i2, j2, gridlon, gridlat, boundary={"X":"periodic", 
     i_c_seg = [i]  # add first point to list of points
     j_c_seg = [j]  # add first point to list of points
 
-    # Pick functions to measure closeness of candidate point to
-    # (a) desired curve between (lon1, lat1) and (lon2, lat2), 
-    # (b) the end point (lon2, lat2).
+    # Each step moves to a neighbouring point that is closer to the end point (lon2, lat2), and among
+    # those, to the one that deviates least from the requested curve between (lon1, lat1) and (lon2, lat2).
+    # Closeness to the end point is the great-circle distance for both curves: along a latitude circle,
+    # it too shrinks with every step towards the end point, and it is zero only at the end point itself.
+    dist_to_end = distance_on_unit_sphere
     if curve == "great circle":
         dist_to_curve = spherical_angle
-        # dist_to_curve = distance_to_endpoint  # alternative to spherical_angle: sum the distance to each endpoint. Changes the results very slightly.
-        dist_to_end = distance_on_unit_sphere
     elif curve == "latitude circle":
         dist_to_curve = _latitude_abs_difference
-        dist_to_end = _longitude_monotonic_distance
     else:
-        raise ValueError(f"Curve must be 'great circle' or 'latitude circle'. Got {curve}")
+        raise ValueError(f"Curve must be 'great circle' or 'latitude circle'. Got {curve!r}.")
 
     # iterate through the grid path steps until we reach end of section
     ct = 0 # grid path step counter
@@ -867,34 +866,6 @@ def distance_on_unit_sphere(lon1, lat1, lon2, lat2, R=6.371e6, method="vincenty"
 
     return R * arc
 
-def distance_to_endpoint(lonA, latA, lonB, latB, lonC, latC):
-    """
-    Calculate the distance of geodesic arc AC [(lonA, latA), (lonC, latC)] 
-
-    PARAMETERS:
-    -----------
-        lonA : float
-            Longitude of point A, in degrees
-        latA : float
-            Latitude of point A, in degrees
-        lonB : float
-            Longitude of point B, in degrees
-        latB : float
-            Latitude of point B, in degrees
-        lonC : float
-            Longitude of point C, in degrees
-        latC : float
-            Latitude of point C, in degrees
-
-    RETURNS:
-    --------
-
-    distance : float
-        Distance from A to C plus distance from B to C, in radians.
-    """
-    return distance_on_unit_sphere(lonA, latA, lonC, latC, R=1.)
-
-
 def spherical_angle(lonA, latA, lonB, latB, lonC, latC):
     """
     Calculate the spherical triangle angle alpha between geodesic arcs AB and AC defined by
@@ -930,14 +901,6 @@ def spherical_angle(lonA, latA, lonB, latB, lonC, latC):
 def _latitude_abs_difference(lonA, latA, lonB, latB, lonC, latC):
     # Calculate the absolute value of the difference between 0.5*(latA + latB) and latC
     return abs(0.5 * (latA + latB) - latC)
-
-def _longitude_monotonic_distance(lonA, latA, lonB, latB):
-    # Evaluate a monotonic function of the distance between lonA and lonB at the same latitude.
-    # This is the Haversine function of (lonA - lonB); 
-    # it is equivalent to f(distance_on_unit_sphere(lonA, 0, lonB, 0, R=1, method="haversine"))
-    # where f is a monotonically increasing function.
-    return np.sin(np.deg2rad((lonA - lonB) / 2)) ** 2
-
 
 def align_coords(coords1, coords2, extend=False):
     """Align coords1 and coords2 by minimizing distance between coords[-1] and coords[0]
