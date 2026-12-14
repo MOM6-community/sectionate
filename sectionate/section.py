@@ -12,6 +12,21 @@ from .gridutils import get_geo_corners, check_symmetric
 # "MOM-tripolar" and "tripolar-Fpivot" are two names for the same topology.
 TRIPOLAR_FOLD_ROWS = {"MOM-tripolar": 0, "tripolar-Fpivot": 0, "tripolar-Tpivot": 1}
 
+TOPOLOGIES = ("latlon", "cartesian") + tuple(TRIPOLAR_FOLD_ROWS)
+CURVES = ("great circle", "latitude circle", "latitude and great circle")
+
+
+def check_topology(topology):
+    """Raise a ValueError unless `topology` is one of `TOPOLOGIES`."""
+    if topology not in TOPOLOGIES:
+        raise ValueError(f"topology must be one of {TOPOLOGIES}; got {topology!r}.")
+
+
+def check_curve(curve):
+    """Raise a ValueError unless `curve` is one of `CURVES`."""
+    if curve not in CURVES:
+        raise ValueError(f"curve must be one of {CURVES}; got {curve!r}.")
+
 class Section():
     """A named hydrographic section"""
     def __init__(self, name, coords, children = {}, parent = None, curve = "great circle"):
@@ -70,6 +85,7 @@ class Section():
         else:
             raise ValueError("coords must be a 2-tuple of lists/arrays or a list of 2-tuples")
 
+        check_curve(curve)
         if curve == "latitude circle" and not all(x == self.lats_c[0] for x in self.lats_c):
             raise ValueError("If curve = 'latitude circle', all coords must have the same latitude")
             
@@ -159,8 +175,14 @@ class GriddedSection(Section):
 
         Keyword Arguments
         -----------------
-        **kwargs passed directly to sectionate.grid_section
+        **kwargs passed directly to sectionate.grid_section, e.g. `topology`. The curve is not one of
+            them: it is set on the Section (`Section(..., curve=...)`).
         """
+        if "curve" in kwargs:
+            raise ValueError(
+                "The curve of a GriddedSection is the curve of its Section: pass `curve` to Section(), "
+                "not to GriddedSection() or GriddedSection.grid_section()."
+            )
         self.i_c, self.j_c, self.lons_c, self.lats_c = grid_section(
             self.grid,
             self.lons_c,
@@ -238,7 +260,7 @@ def join_sections(name, *sections, **kwargs):
         
 def grid_section(grid, lons, lats, topology="latlon", curve="great circle"):
     """
-    Compute composite section along model `grid` velocity faces that approximates geodesic paths
+    Compute composite section along model `grid` velocity faces that approximates the requested `curve`
     between consecutive points defined by (lons, lats).
 
     Parameters
@@ -247,19 +269,22 @@ def grid_section(grid, lons, lats, topology="latlon", curve="great circle"):
         Object describing the geometry of the ocean model grid, including metadata about variable names for
         the staggered C-grid dimensions and coordinates.
     lons: list or np.ndarray
-        Longitudes, in degrees, of consecutive vertices defining a piece-wise geodesic section.
+        Longitudes, in degrees, of consecutive vertices of the section.
     lats: list or np.ndarray
-        Latitudes, in degrees (in range [-90, 90]), of consecutive vertices defining a piece-wise geodesic section.
+        Latitudes, in degrees (in range [-90, 90]), of consecutive vertices of the section.
     topology: str
-        Default: "latlon". The current options are 
-        - "cartesian" or "latlon": a logically rectangular grid, 
-        - "MOM-tripolar": the MOM5/MOM6 tripolar grid (the same topology as "tripolar-Fpivot"),
-        - "tripolar-Tpivot": the NEMO ORCA tripolar grid pivoting on T points,
-        - "tripolar-Fpivot": the NEMO ORCA tripolar grid pivoting on F points
+        How the grid connects across its edges. Default: "latlon".
+        - "latlon" or "cartesian": a logically rectangular grid, with no fold.
+        - "tripolar-Fpivot" (or its alias "MOM-tripolar"): a tripolar grid whose two northern poles sit on
+          vorticity (F) points, so the top row of vorticity points folds onto itself (MOM5, MOM6, NEMO eORCA1).
+        - "tripolar-Tpivot": a tripolar grid whose two northern poles sit on tracer (T) points, so the top
+          row of vorticity points repeats the row below it, mirrored (NEMO ORCA2, eORCA025).
     curve: str
-        The type of curve to follow between pairs of coords. 
-        Options are ["great circle", "latitude circle", "latitude and great circle"].
-        Default: "great circle". 
+        The curve followed between consecutive points. Default: "great circle".
+        - "great circle": the shortest path on the sphere.
+        - "latitude circle": constant latitude. Both ends of every segment must have exactly the same latitude.
+        - "latitude and great circle": a latitude circle between consecutive points with exactly the same
+          latitude, and a great circle otherwise.
 
     Returns
     -------
@@ -267,6 +292,8 @@ def grid_section(grid, lons, lats, topology="latlon", curve="great circle"):
         (i_c, j_c) correspond to indices of vorticity points that define velocity faces.
         (lons_c, lats_c) are the corresponding longitude and latitudes.
     """
+    check_topology(topology)
+    check_curve(curve)
     geocorners = get_geo_corners(grid)
     return create_section_composite(
         geocorners["X"],
@@ -291,7 +318,7 @@ def create_section_composite(
     ):
     """
     Compute composite section along velocity faces, as defined by coordinates of vorticity points (gridlon, gridlat),
-    that most closely approximates geodesic paths between consecutive points defined by (lons, lats).
+    that most closely approximates the requested `curve` between consecutive points defined by (lons, lats).
 
     PARAMETERS:
     -----------
@@ -309,15 +336,18 @@ def create_section_composite(
     boundary: dictionary mapping grid axis to boundary condition
         Default: {"X":"periodic", "Y":"extend"}. Set to {"X":"extend", "Y":"extend"} if using a non-periodic regional domain.
     topology: str
-        Default: "latlon". The current options are 
-        - "cartesian" or "latlon": a logically rectangular grid, 
-        - "MOM-tripolar": the MOM5/MOM6 tripolar grid (the same topology as "tripolar-Fpivot"),
-        - "tripolar-Tpivot": the NEMO ORCA tripolar grid pivoting on T points,
-        - "tripolar-Fpivot": the NEMO ORCA tripolar grid pivoting on F points
+        How the grid connects across its edges. Default: "latlon".
+        - "latlon" or "cartesian": a logically rectangular grid, with no fold.
+        - "tripolar-Fpivot" (or its alias "MOM-tripolar"): a tripolar grid whose two northern poles sit on
+          vorticity (F) points, so the top row of vorticity points folds onto itself (MOM5, MOM6, NEMO eORCA1).
+        - "tripolar-Tpivot": a tripolar grid whose two northern poles sit on tracer (T) points, so the top
+          row of vorticity points repeats the row below it, mirrored (NEMO ORCA2, eORCA025).
     curve: str
-        The type of curve to follow between pairs of coords. 
-        Options are ["great circle", "latitude circle", "latitude and great circle"].
-        Default: "great circle".
+        The curve followed between consecutive points. Default: "great circle".
+        - "great circle": the shortest path on the sphere.
+        - "latitude circle": constant latitude. Both ends of every segment must have exactly the same latitude.
+        - "latitude and great circle": a latitude circle between consecutive points with exactly the same
+          latitude, and a great circle otherwise.
 
     RETURNS:
     -------
@@ -364,7 +394,7 @@ def create_section_composite(
 def create_section(gridlon, gridlat, lonstart, latstart, lonend, latend, symmetric, boundary={"X":"periodic", "Y":"extend"}, topology="latlon", curve="great circle"):
     """
     Compute a section segment along velocity faces, as defined by coordinates of vorticity points (gridlon, gridlat),
-    that most closely approximates the geodesic path between points (lonstart, latstart) and (lonend, latend).
+    that most closely approximates the requested `curve` between points (lonstart, latstart) and (lonend, latend).
 
     PARAMETERS:
     -----------
@@ -386,15 +416,18 @@ def create_section(gridlon, gridlat, lonstart, latstart, lonend, latend, symmetr
     boundary: dictionary mapping grid axis to boundary condition
         Default: {"X":"periodic", "Y":"extend"}. Set to {"X":"extend", "Y":"extend"} if using a non-periodic regional domain.
     topology: str
-        Default: "latlon". The current options are 
-        - "cartesian" or "latlon": a logically rectangular grid, 
-        - "MOM-tripolar": the MOM5/MOM6 tripolar grid (the same topology as "tripolar-Fpivot"),
-        - "tripolar-Tpivot": the NEMO ORCA tripolar grid pivoting on T points,
-        - "tripolar-Fpivot": the NEMO ORCA tripolar grid pivoting on F points
+        How the grid connects across its edges. Default: "latlon".
+        - "latlon" or "cartesian": a logically rectangular grid, with no fold.
+        - "tripolar-Fpivot" (or its alias "MOM-tripolar"): a tripolar grid whose two northern poles sit on
+          vorticity (F) points, so the top row of vorticity points folds onto itself (MOM5, MOM6, NEMO eORCA1).
+        - "tripolar-Tpivot": a tripolar grid whose two northern poles sit on tracer (T) points, so the top
+          row of vorticity points repeats the row below it, mirrored (NEMO ORCA2, eORCA025).
     curve: str
-        The type of curve to follow between pairs of coords. 
-        Options are ["great circle", "latitude circle", "latitude and great circle"].
-        Default: "great circle".
+        The curve followed between consecutive points. Default: "great circle".
+        - "great circle": the shortest path on the sphere.
+        - "latitude circle": constant latitude. Both ends of every segment must have exactly the same latitude.
+        - "latitude and great circle": a latitude circle between consecutive points with exactly the same
+          latitude, and a great circle otherwise.
     
     RETURNS:
     -------
@@ -428,8 +461,8 @@ def create_section(gridlon, gridlat, lonstart, latstart, lonend, latend, symmetr
 
 def infer_grid_path_from_geo(lonstart, latstart, lonend, latend, gridlon, gridlat, boundary={"X":"periodic", "Y":"extend"}, topology="latlon", curve="great circle"):
     """
-    Find the grid indices (and coordinates) of vorticity points that most closely approximates
-    the geodesic path between points (lonstart, latstart) and (lonend, latend).
+    Find the grid indices (and coordinates) of vorticity points that most closely approximate
+    the requested `curve` between points (lonstart, latstart) and (lonend, latend).
 
     PARAMETERS:
     -----------
@@ -449,15 +482,18 @@ def infer_grid_path_from_geo(lonstart, latstart, lonend, latend, gridlon, gridla
     boundary: dictionary mapping grid axis to boundary condition
         Default: {"X":"periodic", "Y":"extend"}. Set to {"X":"extend", "Y":"extend"} if using a non-periodic regional domain.
     topology: str
-        Default: "latlon". The current options are 
-        - "cartesian" or "latlon": a logically rectangular grid, 
-        - "MOM-tripolar": the MOM5/MOM6 tripolar grid (the same topology as "tripolar-Fpivot"),
-        - "tripolar-Tpivot": the NEMO ORCA tripolar grid pivoting on T points,
-        - "tripolar-Fpivot": the NEMO ORCA tripolar grid pivoting on F points
+        How the grid connects across its edges. Default: "latlon".
+        - "latlon" or "cartesian": a logically rectangular grid, with no fold.
+        - "tripolar-Fpivot" (or its alias "MOM-tripolar"): a tripolar grid whose two northern poles sit on
+          vorticity (F) points, so the top row of vorticity points folds onto itself (MOM5, MOM6, NEMO eORCA1).
+        - "tripolar-Tpivot": a tripolar grid whose two northern poles sit on tracer (T) points, so the top
+          row of vorticity points repeats the row below it, mirrored (NEMO ORCA2, eORCA025).
     curve: str
-        The type of curve to follow between pairs of coords. 
-        Options are ["great circle", "latitude circle", "latitude and great circle"].
-        Default: "great circle".
+        The curve followed between consecutive points. Default: "great circle".
+        - "great circle": the shortest path on the sphere.
+        - "latitude circle": constant latitude. Both ends of every segment must have exactly the same latitude.
+        - "latitude and great circle": a latitude circle between consecutive points with exactly the same
+          latitude, and a great circle otherwise.
 
     RETURNS:
     -------
@@ -466,7 +502,7 @@ def infer_grid_path_from_geo(lonstart, latstart, lonend, latend, gridlon, gridla
         (i_c, j_c) correspond to indices of vorticity points that define velocity faces.
         (lons_c, lats_c) are the corresponding longitude and latitudes.
     """
-
+    check_curve(curve)
     if curve == "latitude and great circle":
         if latstart == latend:
             curve = "latitude circle"
@@ -509,7 +545,7 @@ def infer_grid_path_from_geo(lonstart, latstart, lonend, latend, gridlon, gridla
 def infer_grid_path(i1, j1, i2, j2, gridlon, gridlat, boundary={"X":"periodic", "Y":"extend"}, topology="latlon", curve="great circle"):
     """
     Find the grid indices (and coordinates) of vorticity points that most closely approximate
-    the geodesic path between points (gridlon[j1,i1], gridlat[j1,i1]) and
+    the requested `curve` between points (gridlon[j1,i1], gridlat[j1,i1]) and
     (gridlon[j2,i2], gridlat[j2,i2]).
 
     PARAMETERS:
@@ -530,19 +566,18 @@ def infer_grid_path(i1, j1, i2, j2, gridlon, gridlat, boundary={"X":"periodic", 
     boundary: dictionary mapping grid axis to boundary condition
         Default: {"X":"periodic", "Y":"extend"}. Set to {"X":"extend", "Y":"extend"} if using a non-periodic regional domain.
     topology: str
-        Default: "latlon". The current options are 
-        - "cartesian" or "latlon": a logically rectangular grid, 
-        - "MOM-tripolar": the MOM5/MOM6 tripolar grid (the same topology as "tripolar-Fpivot"),
-        - "tripolar-Tpivot": the NEMO ORCA tripolar grid pivoting on T points,
-        - "tripolar-Fpivot": the NEMO ORCA tripolar grid pivoting on F points
-        For the tripolar options, the top row of (gridlon, gridlat) is at or next to the tripolar fold; which point on the other side
-        of the fold each top-row point coincides with is read from the coordinates (see `fold_partner_offset`).
+        How the grid connects across its edges. Default: "latlon".
+        - "latlon" or "cartesian": a logically rectangular grid, with no fold.
+        - "tripolar-Fpivot" (or its alias "MOM-tripolar"): a tripolar grid whose two northern poles sit on
+          vorticity (F) points, so the top row of vorticity points folds onto itself (MOM5, MOM6, NEMO eORCA1).
+        - "tripolar-Tpivot": a tripolar grid whose two northern poles sit on tracer (T) points, so the top
+          row of vorticity points repeats the row below it, mirrored (NEMO ORCA2, eORCA025).
+        For the tripolar topologies, which point across the fold each top-row point coincides with is read
+        from the coordinates (see `fold_partner_offset`).
     curve: str
-        The type of curve to follow between pairs of coords. 
-        Options are ["great circle", "latitude circle"].
-        Note "latitude and great circle" is an option for `infer_grid_path_from_geo` where exact latitudes are given,
-        but not here where the latitudes are taken from `gridlat`.
-        Default: "great circle".
+        The curve followed from (i1, j1) to (i2, j2): "great circle" (the default) or "latitude circle".
+        "latitude and great circle" is resolved into one of the two by `infer_grid_path_from_geo`, which
+        knows the exact latitudes of the section's points; here they come from `gridlat`.
 
     RETURNS:
     -------
@@ -553,6 +588,7 @@ def infer_grid_path(i1, j1, i2, j2, gridlon, gridlat, boundary={"X":"periodic", 
     lons_c_seg, lats_c_seg: list of float
         corresponding longitude and latitude for i_c_seg, j_c_seg
     """
+    check_topology(topology)
     ny, nx = gridlon.shape
     
     if isinstance(gridlon, xr.core.dataarray.DataArray):
@@ -587,7 +623,7 @@ def infer_grid_path(i1, j1, i2, j2, gridlon, gridlat, boundary={"X":"periodic", 
 
     # confirm i is within the bounds of the grid
     if i < 0 or i > nx-1: 
-        raise RuntimeError(f"Expected 0 <= i < nx = {nx}; found i = {i}")
+        raise ValueError(f"Expected 0 <= i < nx = {nx}; found i = {i}")
 
     i_c_seg = [i]  # add first point to list of points
     j_c_seg = [j]  # add first point to list of points
@@ -651,13 +687,9 @@ def infer_grid_path(i1, j1, i2, j2, gridlon, gridlat, boundary={"X":"periodic", 
                 # across the fold: one row further down from this point's twin on the other side
                 j_twin, i_twin = twin(i)
                 up = (j_twin-1, i_twin)
-        elif topology=="cartesian" or topology=="latlon":
-                up = (np.clip(j+1, 0, ny-1), i)
         else:
-            raise ValueError(
-                "Only the 'cartesian', 'latlon', 'MOM-tripolar', 'tripolar-Fpivot' and 'tripolar-Tpivot' "
-                f"grid topologies are currently supported. Got {topology!r}."
-            )
+            # "latlon" or "cartesian": the top row is an edge of the grid
+            up = (np.clip(j+1, 0, ny-1), i)
         
         neighbors = [right, left, down, up]
 
@@ -756,6 +788,8 @@ def fold_partner_offset(gridlon, gridlat, topology="MOM-tripolar"):
     --------
     s : int
     """
+    if topology not in TRIPOLAR_FOLD_ROWS:
+        raise ValueError(f"topology must be one of {tuple(TRIPOLAR_FOLD_ROWS)}; got {topology!r}.")
     r = TRIPOLAR_FOLD_ROWS[topology]
     lon, lat = np.asarray(gridlon)[-1], np.asarray(gridlat)[-1]
     lon_mirror, lat_mirror = np.asarray(gridlon)[-1-r], np.asarray(gridlat)[-1-r]

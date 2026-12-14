@@ -136,3 +136,21 @@ def test_latitude_circle_ends_at_its_end_point():
     isec, jsec, lonsec, latsec = infer_grid_path(0, 90, 50, 100, lon, lat, curve="latitude circle")
     assert (isec[-1], jsec[-1]) == (50, 100)
     assert np.all((np.abs(np.diff(isec)) + np.abs(np.diff(jsec))) == 1)   # each step to a neighbour
+
+
+def test_unknown_curve_raises():
+    import pytest
+    from sectionate.section import Section, infer_grid_path_from_geo
+
+    with pytest.raises(ValueError, match="curve must be one of"):
+        Section("s", ([0., 50.], [20., 20.]), curve="latitude-circle")
+    with pytest.raises(ValueError, match="curve must be one of"):
+        infer_grid_path_from_geo(0, 20, 50, 20, lon, lat, curve="latitude-circle")
+
+
+def test_unknown_topology_raises():
+    import pytest
+    from sectionate.section import infer_grid_path_from_geo
+
+    with pytest.raises(ValueError, match="topology must be one of"):
+        infer_grid_path_from_geo(10, 10, 10, 10, lon, lat, topology="tripolar-tpivot")

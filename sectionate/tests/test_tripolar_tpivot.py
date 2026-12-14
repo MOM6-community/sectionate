@@ -90,7 +90,9 @@ def section_transport(grid, lons, lats, topology="tripolar-Tpivot"):
     return float(conv["conv_mass_transport"].sum()), i_c, j_c
 
 
-def test_test_grid_is_a_tpivot_grid():
+def test_tpivot_fixture_top_row_repeats_row_below():
+    """The test grid is a T-pivot grid: a pole on a tracer point, and a top row of vorticity points that
+    repeats the row below it, mirrored."""
     grid = tpivot_grid(symmetric=False)
     lat_t = grid._ds.geolat.values
     assert np.isclose(lat_t[-1].max(), 90.) or np.isclose(lat_t[-2].max(), 90.)   # a pole on tracer points
@@ -102,6 +104,7 @@ def test_test_grid_is_a_tpivot_grid():
 
 @pytest.mark.parametrize("symmetric, offset", [(True, 1), (False, -1)])
 def test_fold_partner_offset_tpivot(symmetric, offset):
+    """The top-row point i coincides with point (s - i) of the row below, with s read from the coordinates."""
     grid = tpivot_grid(symmetric)
     lon, lat = grid._ds.geolon_c.values, grid._ds.geolat_c.values
     if symmetric:
@@ -112,9 +115,10 @@ def test_fold_partner_offset_tpivot(symmetric, offset):
 @pytest.mark.parametrize("symmetric", [True, False])
 @pytest.mark.parametrize("lat", [61., 70., 80., 88.])
 def test_latitude_circle_across_tpivot_fold_is_closed(symmetric, lat):
+    """The net transport around a closed latitude circle that crosses the T-pivot fold is zero."""
     grid = tpivot_grid(symmetric)
     lons = np.linspace(3., 363., 37)
-    transport, _, j_c = section_transport(grid, lons, np.full(lons.size, lat))
+    transport, _, _ = section_transport(grid, lons, np.full(lons.size, lat))
     assert abs(transport) < 1.e-10
 
 
@@ -226,3 +230,27 @@ def test_closed_latitude_circle_sections_carry_no_transport(make_grid, topology)
         assert (i_c[0], j_c[0]) == (i_c[-1], j_c[-1])
         conv = convergent_transport(grid, i_c, j_c, utr="u", vtr="v", layer=None)
         assert abs(float(conv["conv_mass_transport"].sum())) < 1.e-10
+
+
+def test_unknown_topology_raises():
+    """A misspelt topology raises rather than being treated as a grid without a fold."""
+    grid = tpivot_grid(False)
+    lons, lats = [LON0 + 40., LON0 + 220.], [70., 70.]
+    with pytest.raises(ValueError, match="topology must be one of"):
+        grid_section(grid, lons, lats, topology="tripolar-tpivot")
+    i_c, j_c, _, _ = grid_section(grid, lons, lats, topology="tripolar-Tpivot")
+    grid._ds["tracer"] = grid._ds.geolat
+    with pytest.raises(ValueError, match="topology must be one of"):
+        extract_tracer("tracer", grid, i_c, j_c, topology="tripolar-tpivot")
+    with pytest.raises(ValueError, match="topology must be one of"):
+        fold_partner_offset(grid._ds.geolon_c.values, grid._ds.geolat_c.values, topology="latlon")
+
+
+def test_gridded_section_takes_its_curve_from_the_section():
+    from sectionate.section import Section, GriddedSection
+    grid = tpivot_grid(False)
+    section = Section("s", ([LON0 + 40., LON0 + 100.], [70., 70.]), curve="latitude circle")
+    with pytest.raises(ValueError, match="pass `curve` to Section"):
+        GriddedSection(section, grid, curve="great circle", topology="tripolar-Tpivot")
+    gridded = GriddedSection(section, grid, topology="tripolar-Tpivot")
+    assert len(gridded.i_c) > 1

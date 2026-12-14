@@ -9,7 +9,7 @@ from .gridutils import (
     coord_dict,
     get_geo_corners
 )
-from .section import fold_partner_offset, TRIPOLAR_FOLD_ROWS
+from .section import fold_partner_offset, check_topology, TRIPOLAR_FOLD_ROWS
 
 def extract_tracer(
     name,
@@ -49,6 +49,7 @@ def extract_tracer(
     other is missing (NaN) or would lie beyond a non-periodic edge of the grid.
     """
     
+    check_topology(topology)
     da=grid._ds[name]
     coords = coord_dict(grid)
     symmetric = check_symmetric(grid)
