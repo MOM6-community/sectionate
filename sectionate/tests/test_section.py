@@ -115,13 +115,15 @@ def test_latitude_circle_needs_equal_latitudes():
 
 
 def test_latitude_circle_segment_must_be_unambiguous():
-    """A latitude-circle segment goes the shorter way around, so segments half or all the way around raise."""
+    """A latitude-circle segment goes the shorter way around, so a segment half or all the way around raises,
+    also when it only becomes 180 degrees long once its ends are snapped to the grid."""
     import pytest
     from sectionate.section import infer_grid_path_from_geo
 
-    for lonend in (180., 360., 540.):
-        with pytest.raises(ValueError, match="ambiguous"):
-            infer_grid_path_from_geo(0, 40, lonend, 40, lon, lat, curve="latitude circle")
+    for lonstart, lonend in [(0., 180.), (0., 360.), (0., 540.), (76.1, 256.1),   # 180 or 360 degrees apart
+                             (75.8, 256.)]:                                         # 180 apart once on the grid
+        with pytest.raises(ValueError, match="no clear direction"):
+            infer_grid_path_from_geo(lonstart, 40, lonend, 40, lon, lat, curve="latitude circle")
     lons_west = infer_grid_path_from_geo(0, 40, 270, 40, lon, lat, curve="latitude circle")[2]
     assert len(lons_west) == 91                  # 0, 359, ..., 270: the shorter way
 

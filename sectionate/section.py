@@ -540,11 +540,6 @@ def infer_grid_path_from_geo(lonstart, latstart, lonend, latend, gridlon, gridla
             f"and {latend}. Use curve='latitude and great circle' to follow great circles between waypoints "
             "at different latitudes."
         )
-    if curve == "latitude circle" and lonstart != lonend and (lonend - lonstart) % 360 in (0, 180):
-        raise ValueError(
-            f"A latitude-circle segment from longitude {lonstart} to {lonend} is ambiguous: it could go either way "
-            "around, or nowhere. Add a waypoint in between, e.g. every 120 degrees for a whole latitude circle."
-        )
 
     istart, jstart = find_closest_grid_point(
         lonstart,
@@ -558,6 +553,8 @@ def infer_grid_path_from_geo(lonstart, latstart, lonend, latend, gridlon, gridla
         gridlon,
         gridlat
     )
+    if curve == "latitude circle":
+        check_latitude_circle_direction(lonstart, lonend, gridlon[jstart, istart], gridlon[jend, iend])
     i_c_seg, j_c_seg, lons_c_seg, lats_c_seg = infer_grid_path(
         istart,
         jstart,
@@ -810,7 +807,7 @@ def fold_partner_offset(gridlon, gridlat, topology="MOM-tripolar"):
     The offset depends on where the vorticity points sit relative to the fold, so it is read from the
     coordinates rather than assumed. With poles on vorticity points 0 and nx/2 (MOM6), `s = 0` for a
     symmetric grid (as passed here, without its repeated periodic column) and `s = -2` for a non-symmetric
-    grid (MOM6 non-symmetric, MOM5). With poles on tracer points (NEMO), `s = -1` for a non-symmetric grid
+    grid (MOM6 non-symmetric, MOM5). With poles on tracer points (NEMO ORCA2, eORCA025), `s = -1` for a non-symmetric grid
     and `s = 1` for a symmetric one.
 
     PARAMETERS:
@@ -969,6 +966,38 @@ def spherical_angle(lonA, latA, lonB, latB, lonC, latC):
     c = distance_on_unit_sphere(lonA, latA, lonB, latB, R=1.)
         
     return np.arccos(np.clip((np.cos(a) - np.cos(b)*np.cos(c))/(np.sin(b)*np.sin(c)), -1., 1.))
+
+def signed_longitude_difference(lon1, lon2):
+    """The longitude of `lon2` east of `lon1`, in degrees, wrapped into [-180, 180): negative means west."""
+    return (lon2 - lon1 + 180.) % 360. - 180.
+
+
+def check_latitude_circle_direction(lonstart, lonend, grid_lonstart, grid_lonend, tolerance=1.e-6):
+    """
+    Raise a ValueError unless a latitude-circle segment has one clear direction around the globe.
+
+    The path between two grid points goes the shorter way around in longitude. That is the direction the user
+    meant only if the segment spans clearly less than 180 degrees, both as given (`lonstart`, `lonend`) and
+    once its ends are snapped to the nearest grid points (`grid_lonstart`, `grid_lonend`): snapping can move
+    ends that are just under 180 degrees apart to exactly 180 degrees apart, or past it, which would reverse
+    the section.
+    """
+    asked = signed_longitude_difference(lonstart, lonend)
+    snapped = signed_longitude_difference(grid_lonstart, grid_lonend)
+    if lonstart == lonend:
+        return
+    if (
+        abs(asked) < tolerance
+        or abs(asked) > 180. - tolerance
+        or abs(snapped) > 180. - tolerance
+        or (snapped != 0. and np.sign(snapped) != np.sign(asked))
+    ):
+        raise ValueError(
+            f"The latitude-circle segment from longitude {lonstart} to {lonend} has no clear direction: on the "
+            "grid it is (nearly) 180 degrees or a whole turn long, so it could go either way around, or nowhere. "
+            "Add a waypoint in between, e.g. every 120 degrees for a whole latitude circle."
+        )
+
 
 def _latitude_abs_difference(lonA, latA, lonB, latB, lonC, latC):
     """

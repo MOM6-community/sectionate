@@ -40,6 +40,7 @@ def extract_tracer(
         created. For the tripolar topologies ("MOM-tripolar", "tripolar-Fpivot", "tripolar-Tpivot"), the
         cell on the far side of a velocity point on the top row of vorticity points is the cell across the
         tripolar fold.
+        An unknown topology raises a ValueError.
 
     RETURNS:
     --------

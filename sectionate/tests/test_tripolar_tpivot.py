@@ -114,8 +114,9 @@ def test_fold_partner_offset_tpivot(symmetric, offset):
 
 @pytest.mark.parametrize("symmetric", [True, False])
 @pytest.mark.parametrize("lat", [61., 70., 80., 88.])
-def test_latitude_circle_across_tpivot_fold_is_closed(symmetric, lat):
-    """The net transport around a closed latitude circle that crosses the T-pivot fold is zero."""
+def test_closed_section_at_constant_latitude_across_tpivot_fold(symmetric, lat):
+    """The net transport is zero around a closed ring of waypoints at one latitude (joined by great circles,
+    10 degrees apart) that crosses the T-pivot fold."""
     grid = tpivot_grid(symmetric)
     lons = np.linspace(3., 363., 37)
     transport, _, _ = section_transport(grid, lons, np.full(lons.size, lat))
