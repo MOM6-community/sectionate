@@ -114,6 +114,18 @@ def test_latitude_circle_needs_equal_latitudes():
         infer_grid_path_from_geo(0, 20, 50, 30, lon, lat, curve="latitude circle")
 
 
+def test_latitude_circle_segment_must_be_unambiguous():
+    """A latitude-circle segment goes the shorter way around, so segments half or all the way around raise."""
+    import pytest
+    from sectionate.section import infer_grid_path_from_geo
+
+    for lonend in (180., 360., 540.):
+        with pytest.raises(ValueError, match="ambiguous"):
+            infer_grid_path_from_geo(0, 40, lonend, 40, lon, lat, curve="latitude circle")
+    lons_west = infer_grid_path_from_geo(0, 40, 270, 40, lon, lat, curve="latitude circle")[2]
+    assert len(lons_west) == 91                  # 0, 359, ..., 270: the shorter way
+
+
 def test_latitude_and_great_circle():
     """Each segment follows a latitude circle if its ends are at the same latitude, a great circle otherwise."""
     from sectionate.section import create_section_composite, infer_grid_path_from_geo
@@ -122,11 +134,11 @@ def test_latitude_and_great_circle():
     i_c, j_c, lons_c, lats_c = create_section_composite(
         lon, lat, lons, lats, symmetric=False, curve="latitude and great circle"
     )
-    zonal = infer_grid_path_from_geo(0, 40, 100, 40, lon, lat, curve="latitude circle")
-    meridional = infer_grid_path_from_geo(100, 40, 100, 10, lon, lat, curve="great circle")
-    np.testing.assert_array_equal(lats_c[:len(zonal[3])], zonal[3])
-    assert np.all(lats_c[:len(zonal[3])] == 40.)          # stays on 40N, unlike the great circle
-    np.testing.assert_array_equal(lons_c[-len(meridional[2]):], meridional[2])
+    _, _, _, zonal_lats = infer_grid_path_from_geo(0, 40, 100, 40, lon, lat, curve="latitude circle")
+    _, _, meridional_lons, _ = infer_grid_path_from_geo(100, 40, 100, 10, lon, lat, curve="great circle")
+    np.testing.assert_array_equal(lats_c[:len(zonal_lats)], zonal_lats)
+    assert np.all(lats_c[:len(zonal_lats)] == 40.)          # stays on 40N, unlike the great circle
+    np.testing.assert_array_equal(lons_c[-len(meridional_lons):], meridional_lons)
 
 
 def test_latitude_circle_between_rows_ends_at_its_end_point():

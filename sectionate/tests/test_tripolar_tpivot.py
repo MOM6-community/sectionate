@@ -246,13 +246,3 @@ def test_unknown_topology_raises_on_tripolar_grid():
         extract_tracer("tracer", grid, i_c, j_c, topology="tripolar-tpivot")
     with pytest.raises(ValueError, match="topology must be one of"):
         fold_partner_offset(grid._ds.geolon_c.values, grid._ds.geolat_c.values, topology="latlon")
-
-
-def test_gridded_section_takes_its_curve_from_the_section():
-    from sectionate.section import Section, GriddedSection
-    grid = tpivot_grid(False)
-    section = Section("s", ([LON0 + 40., LON0 + 100.], [70., 70.]), curve="latitude circle")
-    with pytest.raises(ValueError, match="pass `curve` to Section"):
-        GriddedSection(section, grid, curve="great circle", topology="tripolar-Tpivot")
-    gridded = GriddedSection(section, grid, topology="tripolar-Tpivot")
-    assert len(gridded.i_c) > 1

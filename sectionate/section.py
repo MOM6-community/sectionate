@@ -56,6 +56,8 @@ class Section():
         curve [str (default: "great circle")] -- the curve followed between consecutive coordinates.
             - "great circle": the shortest path on the sphere.
             - "latitude circle": a line of constant latitude, so all coordinates must share one latitude.
+              Each segment goes the shorter way around in longitude: use waypoints less than 180 degrees
+              apart (e.g. every 120 degrees for a whole latitude circle).
             - "latitude and great circle": a latitude circle between consecutive coordinates with the
               same latitude, and a great circle between the others.
 
@@ -85,7 +87,10 @@ class Section():
 
         check_curve(curve)
         if curve == "latitude circle" and not all(x == self.lats_c[0] for x in self.lats_c):
-            raise ValueError("If curve = 'latitude circle', all coords must have the same latitude")
+            raise ValueError(
+                f"curve='latitude circle' needs all coords at the same latitude; got {sorted(set(self.lats_c))}. "
+                "Use curve='latitude and great circle' to follow great circles between points at different latitudes."
+            )
             
         self.children = children.copy() # need this to be a copy or get a recursion error in __repr__...
         self.parent = parent
@@ -144,6 +149,9 @@ class GriddedSection(Section):
     -----------------
     i_c [list or np.ndarray] -- x corner indices
     j_c [list or np.ndarray] -- y corner indices
+        If both are given, they are used as they are and the section is not traced again.
+    **kwargs -- passed to `sectionate.grid_section` to trace the section, e.g. `topology="tripolar-Tpivot"`.
+        Not allowed when `i_c` and `j_c` are given. The curve comes from `section.curve`.
 
     Returns
     -------
@@ -159,6 +167,10 @@ class GriddedSection(Section):
         )
         self.grid = grid
         if isinstance(i_c, (list, np.ndarray)) & isinstance(j_c, (list, np.ndarray)):
+            if kwargs:
+                raise ValueError(
+                    f"GriddedSection got i_c and j_c, so it does not trace the section and cannot use {sorted(kwargs)}."
+                )
             self.i_c = i_c
             self.j_c = j_c
         else:
@@ -211,6 +223,8 @@ def join_sections(name, *sections, **kwargs):
     -----------------
     align [bool (Default : True)] -- reverse sections as needed to minimize
         the distance between end/start points of consecutive sections
+
+    All sections must follow the same `curve`, which the joined section keeps.
 
     Returns
     -------
@@ -287,6 +301,8 @@ def grid_section(grid, lons, lats, topology="latlon", curve="great circle"):
         The curve followed between consecutive points. Default: "great circle".
         - "great circle": the shortest path on the sphere.
         - "latitude circle": constant latitude. Both ends of every segment must have exactly the same latitude.
+          Each segment goes the shorter way around in longitude, so it must span less than 180 degrees: add
+          waypoints to follow a longer arc or a whole latitude circle (e.g. every 120 degrees).
         - "latitude and great circle": a latitude circle between consecutive points with exactly the same
           latitude, and a great circle otherwise.
 
@@ -350,6 +366,8 @@ def create_section_composite(
         The curve followed between consecutive points. Default: "great circle".
         - "great circle": the shortest path on the sphere.
         - "latitude circle": constant latitude. Both ends of every segment must have exactly the same latitude.
+          Each segment goes the shorter way around in longitude, so it must span less than 180 degrees: add
+          waypoints to follow a longer arc or a whole latitude circle (e.g. every 120 degrees).
         - "latitude and great circle": a latitude circle between consecutive points with exactly the same
           latitude, and a great circle otherwise.
 
@@ -430,6 +448,8 @@ def create_section(gridlon, gridlat, lonstart, latstart, lonend, latend, symmetr
         The curve followed between consecutive points. Default: "great circle".
         - "great circle": the shortest path on the sphere.
         - "latitude circle": constant latitude. Both ends of every segment must have exactly the same latitude.
+          Each segment goes the shorter way around in longitude, so it must span less than 180 degrees: add
+          waypoints to follow a longer arc or a whole latitude circle (e.g. every 120 degrees).
         - "latitude and great circle": a latitude circle between consecutive points with exactly the same
           latitude, and a great circle otherwise.
     
@@ -496,6 +516,8 @@ def infer_grid_path_from_geo(lonstart, latstart, lonend, latend, gridlon, gridla
         The curve followed between consecutive points. Default: "great circle".
         - "great circle": the shortest path on the sphere.
         - "latitude circle": constant latitude. Both ends of every segment must have exactly the same latitude.
+          Each segment goes the shorter way around in longitude, so it must span less than 180 degrees: add
+          waypoints to follow a longer arc or a whole latitude circle (e.g. every 120 degrees).
         - "latitude and great circle": a latitude circle between consecutive points with exactly the same
           latitude, and a great circle otherwise.
 
@@ -517,6 +539,11 @@ def infer_grid_path_from_geo(lonstart, latstart, lonend, latend, gridlon, gridla
             f"curve='latitude circle' needs both ends of each segment at the same latitude; got {latstart} "
             f"and {latend}. Use curve='latitude and great circle' to follow great circles between waypoints "
             "at different latitudes."
+        )
+    if curve == "latitude circle" and lonstart != lonend and (lonend - lonstart) % 360 in (0, 180):
+        raise ValueError(
+            f"A latitude-circle segment from longitude {lonstart} to {lonend} is ambiguous: it could go either way "
+            "around, or nowhere. Add a waypoint in between, e.g. every 120 degrees for a whole latitude circle."
         )
 
     istart, jstart = find_closest_grid_point(
