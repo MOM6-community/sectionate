@@ -273,8 +273,9 @@ def convergent_transport(
     positive_in : bool or xr.DataArray of type bool
         If True, convergence is defined as "inwards" with respect to the corresponding "geometry".
         If False, convergence is defined as "outwards" (equivalently, negative the inward convergence).
-        If a boolean xr.DataArray, get value of positive_in by selecting the value of the mask on the inside
-        of an arbitrary velocity face.
+        If a boolean mask on the tracer cells (the region the section encloses), convergence is into the
+        cells where the mask is True. The mask must be True on one side of every face of the section and
+        False on the other; otherwise a ValueError is raised (see `is_mask_inside`).
     cell_widths : dict
         Values of "U" and "V" items in `cell_widths` correspond to the names of the coordinates describing the width of
         velocity cells. If they are both present in `grid._ds`, accumulate distance along the section and add it to the
@@ -481,14 +482,20 @@ def stereographic_projection(lons, lats):
     
     return X, Y
 
-def is_mask_inside(mask, grid, sect, idx=0):
+def is_mask_inside(mask, grid, sect):
     """
-    Find the `(i,j)` indices of the `grid` tracer-cell point "inside" of the velocity face at index `idx`,
-    and evaluate the value of the `mask` there.
+    Decide from a tracer-cell `mask` which side of the section is "inside".
+
+    Every velocity face of the section separates two tracer cells: one on the side its sign points to and
+    one on the other. A mask describes the region the section encloses only if it takes the same value on
+    the first side of every face and the opposite value on the second. That common value is returned.
+
+    A face at the edge of a non-periodic grid has a cell on one side only, and only that cell is checked.
 
     PARAMETERS:
     -----------
-    mask : xr.DataArray
+    mask : xr.DataArray, np.ndarray or dask.array.Array of bool
+        On the grid's tracer cells. A bare array must be ordered (Y, X).
     grid : xgcm.Grid
     sect : dict
         Dictionary of uvindices (see `sectionate.transports.uvindices_from_qindices`).
@@ -496,53 +503,66 @@ def is_mask_inside(mask, grid, sect, idx=0):
     RETURNS:
     --------
     positive_in : bool
+
+    RAISES:
+    -------
+    ValueError
+        If the mask does not take one value on every face's first side and the other value on every
+        face's second side.
     """
     symmetric = check_symmetric(grid)
     coords = coord_dict(grid)
-    if sect["var"][idx]=="U":
-        i = (
-            sect["i"][idx]
-            - (1 if sect["Usign"][idx].values==-1. else 0)
-            + (1 if not(symmetric) else 0)
+    xc, yc = coords["X"]["center"], coords["Y"]["center"]
+    nx, ny = grid._ds[xc].size, grid._ds[yc].size
+    if isinstance(mask, xr.DataArray):
+        mask = mask.transpose(yc, xc)
+    mask = np.asarray(mask).astype(bool)
+    if mask.shape != (ny, nx):
+        raise ValueError(
+            f"`positive_in` mask has shape {mask.shape}; expected ({ny}, {nx}) on the tracer cells "
+            f"({yc}, {xc})."
         )
-        j = sect["j"][idx]
-        if 0<=i<=grid._ds[coords["X"]["center"]].size-1:
-            positive_in = mask.isel({
-                coords["X"]["center"]: i,
-                coords["Y"]["center"]: j
-            }).values
-        elif i==-1:
-            positive_in = not(mask.isel({
-                coords["X"]["center"]: i+1,
-                coords["Y"]["center"]: j
-            })).values
-        elif i==grid._ds[coords["X"]["center"]].size:
-            positive_in = not(mask.isel({
-                coords["X"]["center"]: i-1,
-                coords["Y"]["center"]: j
-            })).values
-    elif sect["var"][idx]=="V":
-        i = sect["i"][idx]
-        j = (
-            sect["j"][idx]
-            - (1 if sect["Vsign"][idx].values==-1. else 0)
-            + (1 if not(symmetric) else 0)
+
+    var = np.asarray(sect["var"])
+    i = np.asarray(sect["i"]).astype(int)
+    j = np.asarray(sect["j"]).astype(int)
+    shift = 0 if symmetric else 1
+    is_u = var == "U"
+    sign = np.where(is_u, np.asarray(sect["Usign"]), np.asarray(sect["Vsign"]))
+    # Index, along the face's own axis, of the cell on the side the sign points to, and of the other cell.
+    k = np.where(is_u, i, j) + shift
+    k_in = k - (sign == -1)
+    k_out = k - (sign == 1)
+
+    x_periodic = grid.axes["X"]._boundary == "periodic"
+    y_periodic = grid.axes["Y"]._boundary == "periodic"
+
+    def values(kk):
+        n = np.where(is_u, nx, ny)
+        periodic = np.where(is_u, x_periodic, y_periodic)
+        kk = np.where(periodic, np.mod(kk, n), kk)
+        valid = (0 <= kk) & (kk < n)
+        kk = np.where(valid, kk, 0)
+        # The index across the face's own axis names a cell directly; it can name the repeated periodic
+        # column of a symmetric grid, which is the first column.
+        ii = np.where(is_u, kk, np.mod(i, nx) if x_periodic else i)
+        jj = np.where(is_u, np.mod(j, ny) if y_periodic else j, kk)
+        return mask[jj, ii], valid
+
+    m_in, valid_in = values(k_in)
+    m_out, valid_out = values(k_out)
+    if not (valid_in.any() or valid_out.any()):
+        raise ValueError("The section has no face with a tracer cell on either side to read the mask at.")
+    # The value the mask should take on the side each sign points to, read off each face.
+    votes = np.concatenate([m_in[valid_in], ~m_out[valid_out]])
+    positive_in = bool(votes[0])
+    n_bad = int((votes != positive_in).sum())
+    if n_bad:
+        raise ValueError(
+            f"The `positive_in` mask does not match the section: on {n_bad} of {votes.size} face sides it "
+            f"is not {positive_in} inside and {not positive_in} outside, as it is next to the first face. "
+            "Pass the mask of the region the section encloses, or a bool."
         )
-        if 0<=j<=grid._ds[coords["Y"]["center"]].size-1:
-            positive_in = mask.isel({
-                coords["X"]["center"]: i,
-                coords["Y"]["center"]: j
-            }).values
-        elif j==-1:
-            positive_in = not(mask.isel({
-                coords["X"]["center"]: i,
-                coords["Y"]["center"]: j+1,
-            })).values
-        elif j==grid._ds[coords["Y"]["center"]].size:
-            positive_in = not(mask.isel({
-                coords["X"]["center"]: i,
-                coords["Y"]["center"]: j-1
-            })).values
     return positive_in
 
 
